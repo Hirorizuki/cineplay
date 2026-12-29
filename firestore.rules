@@ -1,0 +1,76 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isValidMediaType(type) {
+      return type in ['movie', 'tv'];
+    }
+
+    function isNullableString(data, field) {
+      return !(field in data) || data[field] == null || data[field] is string;
+    }
+
+    function isNullableNumber(data, field) {
+      return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    // Watch History: users/{uid}/watch_history/{type}_{id}
+    match /users/{userId}/watch_history/{docId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && request.resource.data.keys().hasAll(['id', 'type', 'title', 'season', 'episode', 'updatedAt'])
+        && request.resource.data.id is int && request.resource.data.id > 0
+        && request.resource.data.type is string && isValidMediaType(request.resource.data.type)
+        && request.resource.data.title is string
+        && request.resource.data.season is int && request.resource.data.season >= 1
+        && request.resource.data.episode is int && request.resource.data.episode >= 1
+        && request.resource.data.updatedAt is number
+        && isNullableString(request.resource.data, 'poster')
+        && isNullableString(request.resource.data, 'lastServerId');
+    }
+
+    // Bookmarks: users/{uid}/bookmarks/{type}_{id}
+    match /users/{userId}/bookmarks/{docId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && request.resource.data.keys().hasAll(['id', 'type', 'title', 'addedAt'])
+        && request.resource.data.id is int && request.resource.data.id > 0
+        && request.resource.data.type is string && isValidMediaType(request.resource.data.type)
+        && request.resource.data.title is string
+        && request.resource.data.addedAt is number
+        && isNullableString(request.resource.data, 'poster')
+        && isNullableNumber(request.resource.data, 'year')
+        && isNullableNumber(request.resource.data, 'rating');
+    }
+
+    // Tolak semua akses ke koleksi lain
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Nobar: room hanya bisa dibuka lewat kode, diubah hanya oleh host.
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    match /watch_rooms/{code} {
+      match /messages/{id} {
+        allow read: if request.auth != null;
+        allow create: if request.auth != null && request.resource.data.uid == request.auth.uid
+          && (request.resource.data.host == false
+            || get(/databases/$(database)/documents/watch_rooms/$(code)).data.hostId == request.auth.uid)
+          && request.resource.data.text is string && request.resource.data.text.size() <= 300;
+      }
+      allow get: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.hostId == request.auth.uid;
+      allow update: if request.auth != null && resource.data.hostId == request.auth.uid
+        && request.resource.data.hostId == resource.data.hostId;
+      allow delete: if request.auth != null && resource.data.hostId == request.auth.uid;
+    }
+  }
+}
